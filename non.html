@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+  <title>Jump & Collect - إعادة تلقائية عند الموت</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    body {
+      background: linear-gradient(145deg, #1a472a, #0e2a1a);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-family: 'Segoe UI', 'Cairo', Tahoma, sans-serif;
+      padding: 20px;
+    }
+
+    .game-wrapper {
+      background: #2d5a3b;
+      border-radius: 48px;
+      padding: 20px;
+      box-shadow: 0 20px 35px rgba(0,0,0,0.5);
+      border: 2px solid #f9c74f;
+    }
+
+    canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 28px;
+      box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+      cursor: pointer;
+      background: #6abf8f;
+    }
+
+    .info-panel {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 20px;
+      background: #1e3a2a;
+      padding: 12px 24px;
+      border-radius: 60px;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .score-box {
+      background: #f9c74f;
+      color: #1e3b36;
+      padding: 8px 24px;
+      border-radius: 40px;
+      font-weight: 800;
+      font-size: 1.8rem;
+    }
+
+    .controls {
+      color: #f8f3e0;
+      font-weight: 600;
+      display: flex;
+      gap: 20px;
+    }
+
+    .controls span {
+      background: #00000066;
+      padding: 6px 16px;
+      border-radius: 40px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .game-status {
+      background: #00000099;
+      padding: 6px 14px;
+      border-radius: 28px;
+      font-size: 0.9rem;
+      margin-top: 12px;
+      text-align: center;
+    }
+
+    .copyright {
+      text-align: center;
+      margin-top: 15px;
+      color: #f9e0a0;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+<div class="game-wrapper">
+  <canvas id="gameCanvas" width="900" height="500"></canvas>
+  <div class="info-panel">
+    <div class="score-box">🏆 السكور: <span id="scoreValue">0</span></div>
+    <div class="controls">
+      <span>🖱️ حرك الفأرة يمين/يسار</span>
+      <span>🖱️ اضغط أي مكان في اللعبة للقفز</span>
+    </div>
+  </div>
+  <div class="game-status" id="statusMsg">🎮 حرك الماوس و اضغط للقفز – اجمع العملات وتجنب العوائق</div>
+  <div class="copyright">© 2025 جميع الحقوق محفوظة لـ <strong style="color:#f9c74f;">Azoz</strong> | عند الموت يعاد اللاعب تلقائياً</div>
+</div>
+
+<script>
+  (function(){
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreSpan = document.getElementById('scoreValue');
+
+    // ثوابت
+    const GROUND_Y = 420;
+    const PLAYER_WIDTH = 36;
+    const PLAYER_HEIGHT = 46;
+    let playerX = canvas.width/2 - PLAYER_WIDTH/2;
+    let playerY = GROUND_Y - PLAYER_HEIGHT;
+    
+    let targetPlayerX = playerX;
+    
+    // القفز
+    let isJumping = false;
+    let jumpVelocity = 0;
+    let gravity = 0.8;
+    let jumpPower = -12;
+    let groundY = GROUND_Y - PLAYER_HEIGHT;
+    
+    let coins = [];
+    let obstacles = [];
+    let score = 0;
+    let gameOver = false;
+    let resetTimer = null;    // مؤقت لإعادة التشغيل التلقائي
+    
+    let coinSpawnDelay = 0;
+    let obstacleSpawnDelay = 0;
+    
+    function spawnCoin() {
+      coins.push({
+        x: canvas.width,
+        y: GROUND_Y - 32,
+        width: 24,
+        height: 24,
+        collected: false
+      });
+    }
+    
+    function spawnObstacle() {
+      obstacles.push({
+        x: canvas.width,
+        y: GROUND_Y - 32,
+        width: 30,
+        height: 32,
+        avoided: false
+      });
+    }
+    
+    // إعادة ضبط اللعبة بالكامل
+    function resetGame() {
+      // إلغاء أي مؤتمر سابق
+      if (resetTimer) clearTimeout(resetTimer);
+      gameOver = false;
+      score = 0;
+      scoreSpan.innerText = "0";
+      coins = [];
+      obstacles = [];
+      playerX = canvas.width/2 - PLAYER_WIDTH/2;
+      targetPlayerX = playerX;
+      playerY = GROUND_Y - PLAYER_HEIGHT;
+      isJumping = false;
+      jumpVelocity = 0;
+      coinSpawnDelay = 5;
+      obstacleSpawnDelay = 10;
+      document.getElementById('statusMsg').innerHTML = '🎮 تحكم بالفأرة + اضغط للقفز!';
+    }
+    
+    function updateGame() {
+      if (gameOver) return;
+      
+      // حركة أفقية
+      playerX = playerX * 0.85 + targetPlayerX * 0.15;
+      if (playerX < 10) playerX = 10;
+      if (playerX + PLAYER_WIDTH > canvas.width - 10) playerX = canvas.width - PLAYER_WIDTH - 10;
+      
+      // فيزياء القفز
+      if (isJumping) {
+        jumpVelocity += gravity;
+        playerY += jumpVelocity;
+        if (playerY >= groundY) {
+          playerY = groundY;
+          isJumping = false;
+          jumpVelocity = 0;
+        }
+      } else {
+        playerY = groundY;
+      }
+      
+      // العملات
+      for (let i = 0; i < coins.length; i++) {
+        coins[i].x -= 5;
+        if (!coins[i].collected &&
+            playerX < coins[i].x + coins[i].width &&
+            playerX + PLAYER_WIDTH > coins[i].x &&
+            playerY < coins[i].y + coins[i].height &&
+            playerY + PLAYER_HEIGHT > coins[i].y) {
+          coins[i].collected = true;
+          score++;
+          scoreSpan.innerText = score;
+        }
+      }
+      coins = coins.filter(c => c.x + c.width > 0 && !c.collected);
+      
+      // العقبات
+      for (let i = 0; i < obstacles.length; i++) {
+        obstacles[i].x -= 5.5;
+        if (!obstacles[i].avoided &&
+            playerX < obstacles[i].x + obstacles[i].width &&
+            playerX + PLAYER_WIDTH > obstacles[i].x &&
+            playerY < obstacles[i].y + obstacles[i].height &&
+            playerY + PLAYER_HEIGHT > obstacles[i].y) {
+          if (isJumping && playerY < groundY - 15) {
+            obstacles[i].avoided = true;
+          } else {
+            // --- الموت: إعادة تشغيل تلقائية ---
+            gameOver = true;
+            document.getElementById('statusMsg').innerHTML = '😵 لقد خسرت! يتم إعادة التشغيل تلقائياً...';
+            // إعادة تشغيل بعد 1.5 ثانية
+            resetTimer = setTimeout(() => {
+              resetGame();
+            }, 1500);
+            return; // نخرج من التحديث فوراً
+          }
+        }
+      }
+      obstacles = obstacles.filter(o => o.x + o.width > 0);
+      
+      // توليد عناصر
+      coinSpawnDelay++;
+      obstacleSpawnDelay++;
+      let coinRate = Math.max(25, 45 - Math.floor(score / 12));
+      let obstacleRate = Math.max(40, 65 - Math.floor(score / 15));
+      
+      if (coinSpawnDelay > coinRate) {
+        spawnCoin();
+        coinSpawnDelay = 0;
+      }
+      if (obstacleSpawnDelay > obstacleRate) {
+        spawnObstacle();
+        obstacleSpawnDelay = 0;
+      }
+    }
+    
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      
+      // الأرضية
+      ctx.fillStyle = '#8b5a2b';
+      ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+      ctx.fillStyle = '#c28a40';
+      ctx.fillRect(0, GROUND_Y-8, canvas.width, 8);
+      ctx.fillStyle = '#5a9e4e';
+      for(let i=0;i<12;i++) ctx.fillRect(i*80, GROUND_Y-12, 45, 12);
+      
+      // العملات
+      for(let c of coins) {
+        ctx.fillStyle = '#f9c74f';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(c.x + c.width/2, c.y + c.height/2, c.width/2, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = '#f9844a';
+        ctx.beginPath();
+        ctx.arc(c.x + c.width/2, c.y + c.height/2, c.width/3, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = '#fff3aa';
+        ctx.beginPath();
+        ctx.arc(c.x + c.width/2-3, c.y + c.height/2-3, 3, 0, Math.PI*2);
+        ctx.fill();
+      }
+      
+      // العقبات
+      for(let o of obstacles) {
+        ctx.fillStyle = '#6b3e1c';
+        ctx.fillRect(o.x, o.y-8, o.width, o.height+8);
+        ctx.fillStyle = '#9b5e2c';
+        ctx.fillRect(o.x+6, o.y-4, o.width-12, o.height+4);
+        ctx.fillStyle = '#3b280f';
+        for(let k=0;k<3;k++) ctx.fillRect(o.x+6+k*7, o.y+5, 4, 18);
+      }
+      ctx.shadowBlur = 0;
+      
+      // الشخصية
+      let playerDrawX = playerX;
+      let playerDrawY = playerY;
+      ctx.fillStyle = '#3d9e6d';
+      ctx.fillRect(playerDrawX, playerDrawY, PLAYER_WIDTH, PLAYER_HEIGHT);
+      ctx.fillStyle = '#fbc4ab';
+      ctx.beginPath();
+      ctx.arc(playerDrawX+PLAYER_WIDTH/2, playerDrawY-8, 16, 0, Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#2c2c2c';
+      ctx.beginPath();
+      ctx.arc(playerDrawX+PLAYER_WIDTH/2-7, playerDrawY-12, 3, 0, Math.PI*2);
+      ctx.arc(playerDrawX+PLAYER_WIDTH/2+7, playerDrawY-12, 3, 0, Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#e05a3a';
+      ctx.beginPath();
+      ctx.ellipse(playerDrawX+PLAYER_WIDTH/2, playerDrawY-2, 6, 4, 0, 0, Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#e9c46a';
+      ctx.fillRect(playerDrawX+8, playerDrawY-17, 20, 7);
+      
+      if (isJumping) {
+        ctx.font = "bold 18px 'Segoe UI'";
+        ctx.fillStyle = "#fff3b0";
+        ctx.shadowBlur = 4;
+        ctx.fillText("✨ قفز ✨", playerDrawX-5, playerDrawY-25);
+      }
+      
+      ctx.font = "bold 20px 'Segoe UI'";
+      ctx.fillStyle = '#ffeca2';
+      ctx.fillText(`⚡ المستوى: ${Math.floor(score/12)+1}`, 25, 55);
+      
+      if (gameOver) {
+        ctx.font = "800 44px 'Segoe UI'";
+        ctx.fillStyle = "#ffaa44";
+        ctx.shadowBlur = 8;
+        ctx.fillText("GAME OVER", canvas.width/2-140, canvas.height/2-40);
+        ctx.font = "30px 'Segoe UI'";
+        ctx.fillStyle = "#ffeeaa";
+        ctx.fillText("إعادة تشغيل تلقائي...", canvas.width/2-120, canvas.height/2+30);
+      }
+    }
+    
+    // أحداث التحكم
+    function handleMouseMove(e) {
+      if (gameOver) return;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      let mouseX = (e.clientX - rect.left) * scaleX;
+      if (mouseX < 0) mouseX = 0;
+      if (mouseX > canvas.width) mouseX = canvas.width;
+      let newX = mouseX - PLAYER_WIDTH/2;
+      newX = Math.min(canvas.width - PLAYER_WIDTH - 10, Math.max(10, newX));
+      targetPlayerX = newX;
+    }
+    
+    function jumpAction(e) {
+      if (gameOver) return;
+      if (!isJumping) {
+        isJumping = true;
+        jumpVelocity = jumpPower;
+      }
+      e.preventDefault();
+    }
+    
+    canvas.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('click', jumpAction);
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const touch = e.touches[0];
+      const scaleX = canvas.width / rect.width;
+      let touchX = (touch.clientX - rect.left) * scaleX;
+      if (touchX < 0) touchX = 0;
+      if (touchX > canvas.width) touchX = canvas.width;
+      let newX = touchX - PLAYER_WIDTH/2;
+      newX = Math.min(canvas.width - PLAYER_WIDTH - 10, Math.max(10, newX));
+      targetPlayerX = newX;
+    });
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      jumpAction(e);
+    });
+    
+    // بدء اللعبة
+    resetGame();
+    function gameLoop() {
+      updateGame();
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+    gameLoop();
+  })();
+</script>
+</body>
+</html>
